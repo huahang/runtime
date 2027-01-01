@@ -77,6 +77,34 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.cache-scope }}
           outputs: type=local,dest=/tmp/v2ray-package
 
+      - name: Verify packaged geo data
+        run: |
+          set -eu
+          pkg=$(find /tmp/v2ray-package -name '*.tar.gz' | head -n 1)
+          if [ -z "$pkg" ]; then
+            echo "V2Ray package tarball not found" >&2
+            exit 1
+          fi
+          mkdir -p /tmp/v2ray-unpacked
+          tar xzf "$pkg" -C /tmp/v2ray-unpacked
+          sh scripts/geodata.sh verify /tmp/v2ray-unpacked
+
+      - name: Load runtime image for verification
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          load: true
+          tags: runtime:verify
+          cache-from: type=gha,scope=${{ matrix.cache-scope }}
+
+      - name: Test geo routing config
+        run: |
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE/testdata:/testdata:ro" \
+            runtime:verify \
+            v2ray test -c /testdata/geo-test.json
+
       - name: Upload V2Ray package artifact
         uses: actions/upload-artifact@v4
         with:

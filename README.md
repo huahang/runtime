@@ -13,6 +13,7 @@
 - 构建环境会安装 `curl`, `file`, `git`, `golang`, `wget` 和 `zip`.
 - 系统自带的 Go 先从源码引导出固定的 Go 1.27.5, 再用它编译 V2Ray v5.57.2.
 - V2Ray 按固定的 Git tag 克隆, 由 `release/user-package.sh` 打包. 编译时设置 `CGO_ENABLED=0`, 并按 `amd64` 或 `arm64` 选择架构.
+- geo 数据不走上游脚本里不带 `--fail` 的下载, 改由 `scripts/geodata.sh` 拉取并用 checksum 校验; 构建时还会执行 `v2ray test`, 确认 `geosite:cn` 与 `geoip:cn` 规则能加载.
 - 生成的 tar 包留在 `artifacts` 目标中, 解压后的内容会复制进最终的 distroless 阶段.
 - 最终镜像以默认的 root 用户运行, 其中没有 Go 工具链, Xray, shell, 包管理器, 编译器, Git 和 init 进程.
 - 镜像没有默认命令. 需要自己运行 `v2ray`, 这时它就是 PID 1.
@@ -62,6 +63,6 @@ GitHub Actions 会在下面两种情况构建运行时镜像和 V2Ray 安装包:
 - 推送到 `main`
 - 推送匹配 `v*` 的 tag
 
-Pull Request 会触发构建, 但不会推送镜像.
+Pull Request 会触发构建, 并校验 geo 数据与路由配置, 但不会推送镜像.
 
 `amd64` (`ubuntu-latest`) 和 `arm64` (`ubuntu-24.04-arm`) 在各自的 runner 上并行构建, 完成后合并成一份多架构镜像.

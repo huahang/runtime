@@ -56,17 +56,16 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
             type=sha
 
-      - name: Build and push Docker image by digest
-        id: build
+      - name: Build runtime image
         uses: docker/build-push-action@v6
         with:
           context: .
           platforms: ${{ matrix.platform }}
-          push: ${{ github.event_name != 'pull_request' }}
+          load: true
+          tags: runtime:verify
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=${{ matrix.cache-scope }}
           cache-to: type=gha,mode=max,scope=${{ matrix.cache-scope }}
-          outputs: type=image,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true
 
       - name: Export V2Ray package
         uses: docker/build-push-action@v6
@@ -87,16 +86,7 @@ jobs:
           fi
           mkdir -p /tmp/v2ray-unpacked
           tar xzf "$pkg" -C /tmp/v2ray-unpacked
-          sh scripts/geodata.sh verify /tmp/v2ray-unpacked
-
-      - name: Load runtime image for verification
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          platforms: ${{ matrix.platform }}
-          load: true
-          tags: runtime:verify
-          cache-from: type=gha,scope=${{ matrix.cache-scope }}
+          sh scripts/geodata.sh /tmp/v2ray-unpacked
 
       - name: Test geo routing config
         run: |
@@ -104,6 +94,18 @@ jobs:
             -v "$GITHUB_WORKSPACE/testdata:/testdata:ro" \
             runtime:verify \
             v2ray test -c /testdata/geo-test.json
+
+      - name: Push Docker image by digest
+        id: build
+        if: github.event_name != 'pull_request'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          push: true
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.cache-scope }}
+          outputs: type=image,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true
 
       - name: Upload V2Ray package artifact
         uses: actions/upload-artifact@v4

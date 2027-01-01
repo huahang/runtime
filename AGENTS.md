@@ -25,15 +25,15 @@ docker buildx build --platform linux/amd64 -t runtime .
 docker pull ghcr.io/huahang/runtime:main
 ```
 
-仓库没有 Makefile, 也没有测试和 lint. 要验证改动, 就构建这张镜像.
+仓库没有 Makefile, 也没有独立的 lint. 构建过程会校验 geo 数据, 并用 `v2ray test` 加载 `geosite:cn` / `geoip:cn` 规则. 要验证改动, 就构建这张镜像.
 
 ## 镜像怎么拼出来
 
 Dockerfile 分四段:
 
 1. **Ubuntu 构建环境**: 安装 `curl`, `file`, `git`, `golang`, `wget`, `zip`. 系统自带的 Go 只负责从源码引导出 Go 1.27.5.
-2. **V2Ray (v5.57.2)**: 按钉死的 tag 克隆源码, 再跑 `release/user-package.sh`. 编译时设置 `CGO_ENABLED=0`, 并按 `amd64` 或 `arm64` 选择架构.
-3. **导出安装包**: `artifacts` 目标里只有打好的 V2Ray tar 包, 本地可以取出来, CI 也会把它上传.
+2. **V2Ray (v5.57.2)**: 按钉死的 tag 克隆源码, 再跑 `release/user-package.sh` (`nodat`, 不走上游那条不带 `--fail` 的 geo 下载). 编译时设置 `CGO_ENABLED=0`, 并按 `amd64` 或 `arm64` 选择架构. 随后由 `scripts/geodata.sh` 下载并校验 `geoip.dat`, `geoip-only-cn-private.dat`, `geosite.dat`, 再用 `/tmp/geo-test.json` 做 `v2ray test`.
+3. **导出安装包**: `artifacts` 目标里只有打好的 V2Ray tar 包, 本地可以取出来, CI 也会把它上传. 包内 geo 数据与镜像中的是同一份校验过的文件.
 4. **Distroless 运行时**: 默认目标 `runtime` 把 `/opt/v2ray` 下的完整发布内容复制进 `static-debian13`.
 
 ## 钉死的版本
@@ -66,6 +66,7 @@ Ubuntu 自带的 Go 只用来引导 `/opt/go1.27.5`. 编译 V2Ray 用的是这�
 
 - 推送到 `main`, 打上 `v*` tag, 或打开 Pull Request 时触发
 - 在 `linux/amd64` 和 `linux/arm64` 上各自原生构建
+- 构建后校验安装包内的 geo 数据, 并对镜像执行 `v2ray test -c testdata/geo-test.json`
 - 把 tar 包上传成两个 workflow artifact: `v2ray-amd64` 和 `v2ray-arm64`
 - 打 `v*` tag 时创建或更新 GitHub Release, 并附上这两个 tar 包
 - 只有 push 会把镜像推到 GHCR; Pull Request 只构建

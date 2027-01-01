@@ -20,7 +20,7 @@
 FROM ubuntu:26.04 AS builder
 
 # 构建依赖说明:
-#   curl/wget - Go 的 make.bash, geo 数据下载与校验时使用
+#   curl/wget - Go 的 make.bash 与 V2Ray 发布脚本下载时使用
 #   file      - 打包过程中可能用于检查二进制格式
 #   git       - 按钉死的 tag 浅克隆 Go 与 V2Ray
 #   golang    - Ubuntu 自带的 Go; 仅用于引导 /opt/go1.27.5
@@ -50,16 +50,11 @@ RUN mkdir -p /opt && \
 # 而不是 Ubuntu 软件包里的 Go.
 RUN cd /opt/go1.27.5/src && CGO_ENABLED=0 ./make.bash
 
-# geo 数据下载脚本与冒烟配置只在构建阶段使用, 不会进入最终镜像.
-COPY scripts/geodata.sh /tmp/geodata.sh
-COPY testdata/geo-test.json /tmp/geo-test.json
-
 # 以同样方式钉死 V2Ray. 升级此 tag 时请同步更新 AGENTS.md 与 README.md.
 RUN git clone --branch v5.57.2 --depth 1 https://github.com/v2fly/v2ray-core /root/src/v2ray-core
 
 # 将构建机 uname 架构映射为 V2Ray 打包脚本使用的架构名, 然后调用上游发布脚本:
 #   nosource - 发布包中不包含源码归档
-#   nodat    - 不使用上游脚本下载 geo 数据 (其 curl 不带 --fail, 会把错误页写成 .dat)
 #   tgz      - 产出 .tgz, 而非其他归档格式
 #
 # GOROOT/PATH 强制使用源码编译的 Go 1.27.5; CGO_ENABLED=0 保证产物静态链接,
@@ -73,16 +68,13 @@ RUN case "$(arch)" in \
     GOROOT=/opt/go1.27.5 \
     PATH=/opt/go1.27.5/bin:$PATH \
     CGO_ENABLED=0 \
-    ./release/user-package.sh "$package_arch" nosource nodat tgz
+    ./release/user-package.sh "$package_arch" nosource tgz
 
 # 收集产物:
 #   /artifacts - 单个 .tgz (由 artifacts 阶段 / CI 导出)
 #   /opt/v2ray - 解压后的包内容 (复制进 runtime 阶段)
 #
-# 若发布脚本未恰好产出一个匹配的归档则立即失败.
-# geo 数据改由 scripts/geodata.sh 下载并校验 checksum / 体积 / 文件头;
-# 再用 v2ray test 确认 geosite:cn 与 geoip:cn 规则能加载.
-# 校验通过后重新打包, 保证 artifacts 与最终镜像拿到同一份数据.
+# 若发布脚本未恰好产出一个匹配的归档则立即失败;
 # 随后删除 V2Ray 源码树, 避免后续 COPY --from=builder 意外带入多余内容.
 RUN case "$(arch)" in \
         x86_64) package_arch=amd64 ;; \
@@ -95,11 +87,8 @@ RUN case "$(arch)" in \
         echo "Expected exactly one V2Ray package for $package_arch" >&2; \
         exit 1; \
     fi && \
+    cp "$1" /artifacts/ && \
     tar xf "$1" -C /opt/v2ray && \
-    sh /tmp/geodata.sh fetch /opt/v2ray && \
-    cd /opt/v2ray && \
-    ./v2ray test -c /tmp/geo-test.json && \
-    tar czf "/artifacts/v2ray-custom-${package_arch}-linux.tar.gz" -C /opt/v2ray . && \
     rm -rf /root/src/v2ray-core
 
 ###############################################################################

@@ -67,33 +67,74 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.cache-scope }}
           cache-to: type=gha,mode=max,scope=${{ matrix.cache-scope }}
 
-      - name: Export V2Ray package
+      - name: Export release packages
         uses: docker/build-push-action@v6
         with:
           context: .
           platforms: ${{ matrix.platform }}
           target: artifacts
           cache-from: type=gha,scope=${{ matrix.cache-scope }}
-          outputs: type=local,dest=/tmp/v2ray-package
+          outputs: type=local,dest=/tmp/packages
 
-      - name: Verify packaged geo data
+      - name: Verify release packages
         run: |
           set -eu
-          pkg=$(find /tmp/v2ray-package -name '*.tar.gz' | head -n 1)
-          if [ -z "$pkg" ]; then
+          v2ray_pkg=$(find /tmp/packages -maxdepth 1 -name 'v2ray-*.tar.gz' | head -n 1)
+          if [ -z "$v2ray_pkg" ]; then
             echo "V2Ray package tarball not found" >&2
             exit 1
           fi
           mkdir -p /tmp/v2ray-unpacked
-          tar xzf "$pkg" -C /tmp/v2ray-unpacked
-          sh scripts/geodata.sh /tmp/v2ray-unpacked
+          tar xzf "$v2ray_pkg" -C /tmp/v2ray-unpacked
+          sh scripts/geodata.sh v2ray /tmp/v2ray-unpacked
+
+          xray_pkg=$(find /tmp/packages -maxdepth 1 -name 'Xray-*.zip' | head -n 1)
+          if [ -z "$xray_pkg" ]; then
+            echo "Xray package zip not found" >&2
+            exit 1
+          fi
+          xray_dgst="${xray_pkg}.dgst"
+          if [ ! -f "$xray_dgst" ]; then
+            echo "Xray package digest not found: $xray_dgst" >&2
+            exit 1
+          fi
+          dgst_lines=$(wc -l < "$xray_dgst" | tr -d ' ')
+          if [ "$dgst_lines" -ne 4 ]; then
+            echo "Expected 4 digest lines in $xray_dgst, got $dgst_lines" >&2
+            exit 1
+          fi
+          expected_sha256=$(awk '/256=/{print $2}' "$xray_dgst")
+          actual_sha256=$(sha256sum "$xray_pkg" | awk '{print $1}')
+          if [ -z "$expected_sha256" ] || [ "$actual_sha256" != "$expected_sha256" ]; then
+            echo "Xray package sha256 mismatch: expected '$expected_sha256', got '$actual_sha256'" >&2
+            exit 1
+          fi
+          mkdir -p /tmp/xray-unpacked
+          unzip -q "$xray_pkg" -d /tmp/xray-unpacked
+          for required in xray LICENSE README.md; do
+            if [ ! -f "/tmp/xray-unpacked/$required" ]; then
+              echo "Missing expected file in Xray package: $required" >&2
+              exit 1
+            fi
+          done
+          if [ ! -x /tmp/xray-unpacked/xray ]; then
+            echo "Unpacked xray binary is not executable" >&2
+            exit 1
+          fi
+          sh scripts/geodata.sh xray /tmp/xray-unpacked
 
       - name: Test geo routing config
         run: |
+          docker run --rm runtime:verify v2ray version
+          docker run --rm runtime:verify xray version
           docker run --rm \
             -v "$GITHUB_WORKSPACE/testdata:/testdata:ro" \
             runtime:verify \
             v2ray test -c /testdata/geo-test.json
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE/testdata:/testdata:ro" \
+            runtime:verify \
+            xray run -test -c /testdata/geo-test.json
 
       - name: Push Docker image by digest
         id: build
@@ -111,7 +152,15 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: v2ray-${{ matrix.digest-name }}
-          path: /tmp/v2ray-package/*
+          path: /tmp/packages/v2ray-*.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Upload Xray package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: xray-${{ matrix.digest-name }}
+          path: /tmp/packages/Xray-*.zip*
           if-no-files-found: error
           compression-level: 0
 
@@ -202,13 +251,20 @@ jobs:
           pattern: v2ray-*
           merge-multiple: true
 
+      - name: Download Xray package artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          pattern: xray-*
+          merge-multiple: true
+
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: |
           if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" --clobber release-assets/*.tar.gz
+            gh release upload "$GITHUB_REF_NAME" --clobber release-assets/*
           else
-            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes release-assets/*.tar.gz
+            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes release-assets/*
           fi
